@@ -1,0 +1,13 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      // Allow anyone to read product images and videos
+      allow read: if true;
+      
+      // Allow only verified admin to upload/delete files
+      allow write: if request.auth != null && 
+                  request.auth.token.email in ['akahmed080@gmail.com', 'sattiawais993@gmail.com', 'abzanhussain10@gmail.com'];
+    }
+  }
+}

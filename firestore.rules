@@ -1,0 +1,121 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+    
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.email == 'akahmed080@gmail.com';
+    }
+
+    function isAdmin() { 
+      return isSuperAdmin() || (
+        isSignedIn() && 
+        exists(/databases/$(database)/documents/admins/config) &&
+        request.auth.token.email in get(/databases/$(database)/documents/admins/config).data.emails
+      ); 
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    
+    // --- Products ---
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'description', 'price', 'category', 'sku', 'stock', 'updatedAt']) &&
+             data.name is string && data.name.size() <= 200 &&
+             data.price is number && data.price >= 0 &&
+             data.category is string &&
+             data.sku is string &&
+             data.stock is number &&
+             data.updatedAt is timestamp;
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidProduct(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() || (
+        isSignedIn() && 
+        incoming().diff(existing()).affectedKeys().hasOnly(['stock']) &&
+        incoming().stock is number
+      );
+      allow delete: if isAdmin();
+      
+      function isValidReview(data) {
+        return data.userId == request.auth.uid &&
+               data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+               data.comment is string && data.comment.size() <= 2000 &&
+               data.userName is string && data.userName.size() <= 100;
+      }
+
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow create: if isVerified() && isValidReview(incoming()) && incoming().createdAt == request.time;
+        allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      }
+    }
+
+    // --- Users ---
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId && (!('role' in incoming()) || incoming().role == 'user' || isAdmin());
+      allow update: if isSignedIn() && request.auth.uid == userId && (
+        !('role' in incoming().diff(existing()).affectedKeys()) || isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // --- Orders ---
+    function isValidOrder(data) {
+      return data.userId is string &&
+             data.items is list && data.items.size() > 0 && data.items.size() <= 100 &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.createdAt is timestamp;
+    }
+
+    match /orders/{orderId} {
+      allow read, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && isValidOrder(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'trackingId', 'paymentStatus', 'adminVerificationStatus', 'adminNotes', 'updatedAt', 'expectedDeliveryDate', 'returnPolicy', 'isSeenByAdmin', 'restoredStock'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // --- Coupons ---
+    match /coupons/{couponId} {
+      allow get: if true;
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // --- Banners ---
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // --- Notifications ---
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin();
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // --- Admins configuration ---
+    match /admins/config {
+      allow read: if isAdmin();
+      allow write: if isSuperAdmin() && incoming().emails is list && incoming().emails.size() <= 6;
+    }
+    
+    // --- Legacy / Settings ---
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
