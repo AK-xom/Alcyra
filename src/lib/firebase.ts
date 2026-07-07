@@ -16,7 +16,7 @@ async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
     console.log("Firebase connection established successfully.");
   } catch (error: any) {
-    // If it's a permission error or not found, connection is actually working
+    // If it's a permission of the error or not found, connection is actually working
     if (error.code === 'permission-denied' || error.code === 'not-found') {
       console.log("Firebase connection verified (permission/not-found is expected).");
       return;
